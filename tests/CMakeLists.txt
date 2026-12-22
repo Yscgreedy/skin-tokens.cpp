@@ -1,3 +1,11 @@
+# These tests use assert() both to check results and to invoke operations.
+# Keep their checks active in optimized builds without changing library flags.
+if(MSVC)
+  add_compile_options(/UNDEBUG)
+else()
+  add_compile_options(-UNDEBUG)
+endif()
+
 add_executable(skintokens-api-test api_test.cpp)
 target_link_libraries(skintokens-api-test PRIVATE skintokens::skintokens)
 add_test(NAME skintokens-api-test COMMAND skintokens-api-test)
