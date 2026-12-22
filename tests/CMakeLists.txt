@@ -16,3 +16,11 @@ add_executable(skintokens-tokenizer-test tokenizer_test.cpp ../src/tokenizer.cpp
 target_include_directories(skintokens-tokenizer-test PRIVATE ../src ../include)
 target_link_libraries(skintokens-tokenizer-test PRIVATE ggml)
 add_test(NAME skintokens-tokenizer-test COMMAND skintokens-tokenizer-test)
+
+add_executable(skintokens-geometric-test geometric_binding_test.cpp)
+target_link_libraries(skintokens-geometric-test PRIVATE skintokens::skintokens)
+add_test(NAME skintokens-geometric-test COMMAND skintokens-geometric-test)
+add_test(NAME skintokens-geometric-cli
+  COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:skintokens-cli>"
+          "-DFIXTURE=$<TARGET_FILE:skintokens-geometric-test>"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/geometric_cli.cmake")

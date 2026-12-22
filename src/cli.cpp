@@ -1,5 +1,6 @@
 #include <skintokens/skintokens.hpp>
 
+#include <chrono>
 #include <iostream>
 #include <filesystem>
 #include <iomanip>
@@ -18,6 +19,7 @@ void usage() {
                  " [--device auto|cpu|vulkan] [--fit none|global|articulated]"
                  " [--retarget-soma-to-mixamo52]"
                  " [--postprocess] [--beams N] [--temperature F] [--max-tokens N]\n"
+              << "  skintokens-cli bind-geometric MESH.glb MOTION.glb NEW_OUTPUT.glb\n"
               << "  skintokens-cli glb-info FILE.glb\n"
               << "  skintokens-cli retarget-check SOMA30.glb [MIXAMO52.glb]\n"
               << "  skintokens-cli retarget-generated GENERATED.glb SOMA30.glb OUTPUT.glb"
@@ -45,12 +47,53 @@ skintokens::skeleton_fit parse_fit(std::string_view value) {
     throw std::invalid_argument("fit must be none, global, or articulated");
 }
 
+int bind_geometric(const std::filesystem::path & mesh, const std::filesystem::path & clip,
+                   const std::filesystem::path & output) {
+    auto geometry = skintokens::load_glb_file(mesh);
+    if (!geometry) { std::cerr << geometry.error().message << '\n'; return 1; }
+    auto motion = skintokens::load_kimodo_glb_file(clip);
+    if (!motion) { std::cerr << motion.error().message << '\n'; return 1; }
+    auto binding = skintokens::make_geometric_binding(*geometry, motion->rig);
+    if (!binding) { std::cerr << binding.error().message << '\n'; return 1; }
+
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    std::filesystem::path stage;
+    std::error_code ec;
+    for (int attempt = 0; attempt != 64; ++attempt) {
+        auto candidate = output.parent_path() /
+            (".skintokens-geometric-" + std::to_string(stamp) + "-" + std::to_string(attempt));
+        if (std::filesystem::create_directory(candidate, ec)) {
+            stage = std::move(candidate);
+            break;
+        }
+        if (ec && ec != std::errc::file_exists) break;
+    }
+    if (stage.empty()) {
+        std::cerr << "cannot reserve sibling staging directory for " << output << '\n';
+        return 1;
+    }
+    const auto file = stage / "geometric.glb";
+    auto saved = skintokens::save_skinned_animation_glb_file(file, *geometry, *binding, *motion);
+    if (saved) std::filesystem::create_hard_link(file, output, ec);
+    std::error_code cleanup;
+    std::filesystem::remove(file, cleanup);
+    std::filesystem::remove(stage, cleanup);
+    if (!saved) { std::cerr << saved.error().message << '\n'; return 1; }
+    if (ec) { std::cerr << "cannot publish new output: " << ec.message() << '\n'; return 1; }
+    std::cout << "geometric baseline (not learned) written to " << output << '\n';
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char ** argv) {
     if (argc < 3) {
         usage();
         return 2;
+    }
+    if (std::string_view{argv[1]} == "bind-geometric") {
+        if (argc != 5) { usage(); return 2; }
+        return bind_geometric(argv[2], argv[3], argv[4]);
     }
     if (std::string_view{argv[1]} == "retarget-check") {
         auto animation = skintokens::load_kimodo_glb_file(argv[2]);

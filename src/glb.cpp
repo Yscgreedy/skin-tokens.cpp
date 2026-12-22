@@ -1224,6 +1224,7 @@ result<void> save_skinned_animation_glb_file(
     stream.write(json_text.data(), static_cast<std::streamsize>(json_text.size()));
     write_u32(static_cast<std::uint32_t>(builder.binary.size())); write_u32(bin_chunk);
     stream.write(reinterpret_cast<const char *>(builder.binary.data()), static_cast<std::streamsize>(builder.binary.size()));
+    stream.close();
     if (!stream) return std::unexpected(detail::fail(error_code::io, "failed while writing GLB"));
     return {};
 }

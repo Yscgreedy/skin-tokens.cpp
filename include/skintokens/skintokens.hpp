@@ -367,6 +367,11 @@ compare_soma30_to_generated(
     const motion & animation,
     std::size_t frame);
 
+// Distance-based diagnostic on an already aligned rest skeleton. Does not
+// load model weights, infer a rig, fit the mesh, or use a compute backend.
+[[nodiscard]] SKINTOKENS_API result<skin> make_geometric_binding(
+    const mesh & geometry, const skeleton & rig);
+
 [[nodiscard]] SKINTOKENS_API result<void> save_skinned_animation_glb_file(
     const std::filesystem::path & path,
     const mesh & geometry,

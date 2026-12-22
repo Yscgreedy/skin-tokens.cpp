@@ -127,6 +127,25 @@ small pose stage rather than a copy of Pinocchio's complete LGPL rigging and
 weight-generation library. A fuller distance-field embedding implementation can
 replace this isolated stage later.
 
+## Model-free geometric comparison
+
+For a **non-learned** baseline on a mesh and an already aligned animated rig:
+```sh
+skintokens-cli bind-geometric source.glb motion.glb geometric.glb
+```
+
+This runs on CPU with the normal CLI runtime libraries; no GGUF download
+or model/backend initialization is required. It reuses the
+distance-to-bone diagnostic from `bind ... --geometric`, without fitting
+the skeleton or running the tokenizer. Provide matching units, axes and rest
+pose, as for `--fit none`: this command cannot tell whether a geometrically
+plausible rig belongs to your character. The diagnostic is **not** a
+replacement for learned skin weights. It uses the native GLB export (not a
+round trip for source textures or UVs). Use a new output path on a filesystem
+that supports hard links; inputs and existing outputs are not replaced. An
+interrupted process may leave its own hidden staging folder, but a new run
+uses a fresh folder.
+
 ## Status
 
 Safe checkpoint extraction, checked GGUF loading, CPU/Vulkan backend selection,
