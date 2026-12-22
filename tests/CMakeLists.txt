@@ -1,3 +1,7 @@
+add_test(NAME skintokens-cli-startup
+  COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:skintokens-cli>"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cli_startup.cmake")
+
 add_executable(skintokens-api-test api_test.cpp)
 target_link_libraries(skintokens-api-test PRIVATE skintokens::skintokens)
 add_test(NAME skintokens-api-test COMMAND skintokens-api-test)
