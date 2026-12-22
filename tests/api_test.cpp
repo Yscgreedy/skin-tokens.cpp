@@ -430,6 +430,16 @@ int main() {
     assert(transformed->vertices[1].x == 0.0F && transformed->vertices[2].y == 4.0F);
     assert(transformed->faces[0][0] == 0U && transformed->faces[0][1] == 2U && transformed->faces[0][2] == 1U);
     assert(transformed->colors[0].r == 1.0F && transformed->colors[1].g == 1.0F && transformed->colors[2].b == 1.0F);
+    // The envelope remains consistent, but the declared BIN chunk no longer fits.
+    const auto shortened = static_cast<std::uint32_t>(std::filesystem::file_size(source) - 4U);
+    std::filesystem::resize_file(source, shortened);
+    {
+        std::fstream header(source, std::ios::binary | std::ios::in | std::ios::out);
+        header.seekp(8);
+        header.write(reinterpret_cast<const char *>(&shortened), sizeof(shortened));
+    }
+    assert(!skintokens::load_glb_file(source));
+    assert(!skintokens::inspect_glb_file(source));
     std::filesystem::remove(source);
 
     const auto static_skeleton_path = std::filesystem::temp_directory_path() /
