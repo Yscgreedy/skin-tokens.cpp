@@ -1,0 +1,18 @@
+string(RANDOM LENGTH 16 ALPHABET "0123456789abcdef" run)
+set(work "${CMAKE_CURRENT_BINARY_DIR}/geometric-cli-${run}")
+file(MAKE_DIRECTORY "${work}")
+set(input "${work}/input.glb")
+set(output "${work}/result.glb")
+execute_process(COMMAND "${FIXTURE}" "${input}" COMMAND_ERROR_IS_FATAL ANY)
+# A stale stage from an interrupted writer must not prevent a new run.
+file(MAKE_DIRECTORY "${output}.skintokens-stage")
+file(WRITE "${output}.skintokens-stage/sentinel" "old stage")
+execute_process(COMMAND "${CLI}" bind-geometric "${input}" "${input}" "${output}"
+                COMMAND_ERROR_IS_FATAL ANY)
+file(SHA256 "${output}" before)
+execute_process(COMMAND "${CLI}" bind-geometric "${input}" "${input}" "${output}" RESULT_VARIABLE duplicate)
+file(SHA256 "${output}" after)
+if(duplicate EQUAL 0 OR NOT before STREQUAL after OR NOT EXISTS "${output}.skintokens-stage/sentinel")
+  message(FATAL_ERROR "expected no-replace output and untouched old stage")
+endif()
+file(REMOVE_RECURSE "${work}")

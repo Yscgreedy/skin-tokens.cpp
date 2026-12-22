@@ -927,6 +927,20 @@ result<skin> model::rig(const mesh & source, const generation_options & options)
         source.faces, normalized_joints, options.surface_postprocess);
 }
 
+result<skin> make_geometric_binding(const mesh & geometry, const skeleton & rig) {
+    if (auto check = validate_mesh(geometry); !check) return std::unexpected(check.error());
+    if (auto check = validate_skeleton(rig); !check) return std::unexpected(check.error());
+    if (rig.parents.front() != -1 || !std::all_of(rig.rest_positions.begin(), rig.rest_positions.end(),
+            [](vec3 p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); }))
+        return std::unexpected(detail::fail(error_code::invalid_argument, "invalid geometric bind pose"));
+    auto binding = geometric_binding(geometry, rig);
+    for (const auto & row : binding.weights)
+        for (float weight : row)
+            if (!std::isfinite(weight))
+                return std::unexpected(detail::fail(error_code::invalid_argument, "geometric weight exceeds numeric range"));
+    return binding;
+}
+
 result<skin> model::bind(const mesh & source, const skeleton & target, const generation_options & options) const {
     detail::profile_scope total_profile{"model.bind.total"};
     auto valid_mesh = validate_mesh(source);
