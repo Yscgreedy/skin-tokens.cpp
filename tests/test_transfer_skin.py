@@ -105,6 +105,65 @@ class TransferTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ts.transfer(s, d)
 
+    def native_clip(self):
+        doc, data = self.donor
+        def value(fmt, kind, rows):
+            raw = b"".join(struct.pack("<" + fmt, *r) for r in rows)
+            data.extend(b"\0" * (-len(data) % 4))
+            doc["accessors"].append({"componentType": 5126, "count": len(rows), "type": kind, "bufferView": len(doc["bufferViews"])})
+            doc["bufferViews"].append({"buffer": 0, "byteOffset": len(data), "byteLength": len(raw)})
+            data.extend(raw)
+            return len(doc["accessors"]) - 1
+        grid = value("f", "SCALAR", [(0,), (.25,)])
+        move = value("3f", "VEC3", [(0, 0, 0), (.25, 0, 0)])
+        turn = value("4f", "VEC4", [(0, 0, 0, 1), (0, 0, 1, 0)])
+        samplers = [{"input": grid, "output": i} for i in [move, turn, turn]]
+        targets = [{"node": 1, "path": "rotation"}, {"node": 0, "path": "translation"}, {"node": 0, "path": "rotation"}]
+        channels = [{"target": t, "sampler": i} for t, i in zip(targets, [2, 0, 1])]
+        clip = {"name": "test", "channels": channels, "samplers": samplers}
+        doc["animations"] = [clip]
+        doc["buffers"][0]["byteLength"] = len(data)
+        return clip
+
+    def test_motion_opt_in_preserves_samples_and_targets(self):
+        clip = self.native_clip()
+        without = ts.transfer(copy.deepcopy(self.source), self.donor)
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "clip.glb"
+            out.write_bytes(without)
+            self.assertNotIn("animations", ts.load(out)[0])
+            out.write_bytes(ts.transfer(self.source, self.donor, True))
+            result = ts.load(out)
+        mapped = ts.one(result[0]["animations"])
+        self.assertEqual(mapped["name"], clip["name"])
+        for old, new in zip(clip["channels"], mapped["channels"]):
+            self.assertEqual(new["target"], dict(old["target"], node=1 + old["target"]["node"]))
+            a, b = clip["samplers"][old["sampler"]], mapped["samplers"][new["sampler"]]
+            for key, kind in (("input", "SCALAR"), ("output", "VEC3" if new["target"]["path"] == "translation" else "VEC4")):
+                self.assertEqual(ts.accessor(self.donor, a[key], kind, (5126,))[1], ts.accessor(result, b[key], kind, (5126,))[1])
+                idx = result[0]["accessors"][b[key]]["bufferView"]
+                self.assertNotIn("target", result[0]["bufferViews"][idx])
+
+    def test_motion_rejects_unsupported_tracks(self):
+        self.native_clip()
+        edits = [
+            lambda d, c: c["channels"][0]["target"].update(node=2),
+            lambda d, c: c["channels"][0]["target"].update(node=0),
+            lambda d, c: c["samplers"][0].update(interpolation="CUBICSPLINE"),
+            lambda d, c: c["samplers"][1].update(input=0),
+            lambda d, c: d[0]["accessors"][-1].update(count=1),
+            lambda d, c: struct.pack_into("<f", d[1], d[0]["bufferViews"][-3]["byteOffset"] + 4, 0.0),
+            lambda d, c: struct.pack_into("<f", d[1], d[0]["bufferViews"][-1]["byteOffset"], 1.0),
+            lambda d, c: struct.pack_into("<f", d[1], d[0]["bufferViews"][-2]["byteOffset"], float("nan")),
+            lambda d, c: d[0]["animations"].append(c.copy()),
+        ]
+        for k, edit in enumerate(edits):
+            with self.subTest(case=k):
+                donor = copy.deepcopy(self.donor)
+                edit(donor, donor[0]["animations"][0])
+                with self.assertRaises(ValueError):
+                    ts.transfer(copy.deepcopy(self.source), donor, True)
+
     @unittest.skipUnless(os.name == "posix", "POSIX output size limit")
     def test_write_failure_leaves_no_partial_output(self):
         import resource

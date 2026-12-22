@@ -27,10 +27,16 @@ python scripts/transfer_skin.py source.glb rigged.glb display.glb
 Python 3 standard library only; no model files, GPU, or inference required.
 The output keeps the source binary data and adds only the donor joint tree,
 inverse bind matrices and four influences per vertex. It does **not** copy
-donor animation, retarget a mesh, project weights between surfaces or change
-the CLI defaults. Choose a new output path on a filesystem that supports hard
+donor animation unless requested; it never retargets a mesh, projects weights
+between surfaces or changes the CLI defaults. Choose a new output path on a filesystem that supports hard
 links (e.g. NTFS, ext4). An existing file is never replaced; the final path
 only appears after the entire GLB has been written.
+
+To retain the generated motion as well, add `--with-donor-animation`.
+This copies one native SkinTokens linear clip: root translation and one
+rotation track per joint on a shared frame grid. It preserves sample times
+and values and remaps targets onto the transferred skeleton. It is not a
+general animation importer; multiple clips or other track types are rejected.
 
 Supported input: core GLB 2.0, one embedded buffer, one scene, one static
 mesh node without transforms, one indexed triangle primitive without morphs,

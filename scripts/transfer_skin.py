@@ -128,7 +128,46 @@ def check_rig(donor):
     return skin, binary
 
 
-def transfer(source, donor):
+def native_animation(donor, rig, doc, append):
+    clip = one(donor[0]["animations"])
+    channels, samplers = clip["channels"], clip["samplers"]
+    joints, root = rig["joints"], rig["skeleton"]
+    required = {(joint, "rotation") for joint in joints} | {(root, "translation")}
+    require(len(channels) == len(samplers) == len(required), "expected one native motion track per joint plus root translation")
+    time_index = samplers[0]["input"]
+    row, binary = accessor(donor, time_index, "SCALAR", (5126,))
+    times = [t for t, in row.iter_unpack(binary)]
+    require(times[0] == 0 and all(math.isfinite(t) for t in times)
+            and all(a < b for a, b in zip(times, times[1:])), "expected strictly increasing native sample times from zero")
+    time = append(binary, len(times), 5126, "SCALAR")
+    doc["accessors"][time].update(min=[times[0]], max=[times[-1]])
+    mapped = {"channels": [], "samplers": []}
+    if "name" in clip:
+        mapped["name"] = clip["name"]
+    seen = set()
+    for channel in channels:
+        target = channel["target"]
+        node, path = target["node"], target["path"]
+        require(type(node) is int and (node, path) in required, "unexpected or duplicate motion target")
+        required.remove((node, path))
+        index = channel["sampler"]
+        sampler = at(samplers, index)
+        require(index not in seen and sampler["input"] == time_index and sampler.get("interpolation", "LINEAR") == "LINEAR",
+                "expected native LINEAR channels on a shared time grid")
+        seen.add(index)
+        kind = "VEC3" if path == "translation" else "VEC4"
+        row, binary = accessor(donor, sampler["output"], kind, (5126,))
+        require(len(binary) == row.size * len(times) and all(math.isfinite(x) for v in row.iter_unpack(binary) for x in v),
+                "invalid motion sample count or non-finite transform")
+        if path == "rotation":
+            require(all(abs(sum(x*x for x in q) - 1) < 2e-4 for q in row.iter_unpack(binary)), "invalid motion quaternion")
+        values = append(binary, len(times), 5126, kind)
+        mapped["channels"].append({"sampler": len(mapped["samplers"]), "target": {"node": 1 + node, "path": path}})
+        mapped["samplers"].append({"input": time, "output": values, "interpolation": "LINEAR"})
+    return mapped
+
+
+def transfer(source, donor, with_donor_animation=False):
     doc, original = source
     node = one(doc["nodes"])
     attrs = primitive(doc)["attributes"]
@@ -148,18 +187,18 @@ def transfer(source, donor):
     require(all(min(w) >= 0 and abs(sum(w) - 1) < 2e-4 for w in wr.iter_unpack(wbytes)), "invalid vertex weights")
     data = bytearray(original)
 
-    def append(blob, count, ct, kind):
+    def append(blob, count, ct, kind, vertex=False):
         data.extend(b"\0" * (-len(data) % 4))
         view = {"buffer": 0, "byteOffset": len(data), "byteLength": len(blob)}
-        if kind == "VEC4":
+        if vertex:
             view["target"] = 34962
         doc["accessors"].append({"bufferView": len(doc["bufferViews"]), "type": kind, "componentType": ct, "count": count})
         doc["bufferViews"].append(view)
         data.extend(blob)
         return len(doc["accessors"]) - 1
 
-    attrs["JOINTS_0"] = append(jbytes, vertices, 5123, "VEC4")
-    attrs["WEIGHTS_0"] = append(wbytes, vertices, 5126, "VEC4")
+    attrs["JOINTS_0"] = append(jbytes, vertices, 5123, "VEC4", vertex=True)
+    attrs["WEIGHTS_0"] = append(wbytes, vertices, 5126, "VEC4", vertex=True)
     joints = rig["joints"]
     doc["skins"] = [{"joints": [1 + i for i in joints], "skeleton": 1 + rig["skeleton"],
                      "inverseBindMatrices": append(inverse, len(joints), 5126, "MAT4")}]
@@ -170,6 +209,8 @@ def transfer(source, donor):
         doc["nodes"].append(joint)
     node["skin"] = 0
     doc["scenes"][0]["nodes"].append(1 + rig["skeleton"])
+    if with_donor_animation:
+        doc["animations"] = [native_animation(donor, rig, doc, append)]
     doc["buffers"][0]["byteLength"] = len(data)
     j = chunk(b"JSON", json.dumps(doc, separators=(",", ":"), allow_nan=False).encode(), b" ")
     b = chunk(b"BIN\0", data, b"\0")
@@ -180,9 +221,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("source", "skinned", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--with-donor-animation", action="store_true", help="copy one native SkinTokens motion clip")
     args = parser.parse_args()
     try:
-        blob = transfer(load(args.source), load(args.skinned))
+        blob = transfer(load(args.source), load(args.skinned), args.with_donor_animation)
         with TemporaryDirectory(prefix=".skintokens-", dir=args.output.parent) as directory:
             staged = Path(directory) / "complete.glb"
             if staged.write_bytes(blob) != len(blob):
