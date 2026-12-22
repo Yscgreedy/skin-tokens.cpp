@@ -83,6 +83,26 @@ class TransferTest(unittest.TestCase):
             self.assertEqual(ts.accessor((doc, buf), attrs[key], "VEC4", (ct,))[1],
                              ts.accessor(self.donor, ts.primitive(self.donor[0])["attributes"][key], "VEC4", (ct,))[1])
 
+    def test_equal_width_indices_and_strided_vertices(self):
+        doc, data = self.source
+        index = ts.primitive(doc)["indices"]
+        data.extend(b"\0" * (-len(data) % 4))
+        view = {"buffer": 0, "byteOffset": len(data), "byteLength": 12}
+        data.extend(struct.pack("<3I", 0, 2, 1))
+        doc["accessors"][index].update(componentType=5125, bufferView=len(doc["bufferViews"]))
+        doc["bufferViews"].append(view)
+        xyz = [(0, 0, 0, 9), (1, 0, 0, 8), (0, 1, 0, 7)]
+        doc["bufferViews"][0] = {"buffer": 0, "byteOffset": len(data), "byteLength": 48, "byteStride": 16}
+        data.extend(b"".join(struct.pack("<4f", *row) for row in xyz))
+        doc["buffers"][0]["byteLength"] = len(data)
+        self.assertEqual(ts.check_surface(self.source, self.donor), 3)
+        struct.pack_into("<3I", data, view["byteOffset"], 2, 0, 1)
+        with self.assertRaisesRegex(ValueError, "triangle order"):
+            ts.check_surface(self.source, self.donor)
+        struct.pack_into("<3I", data, view["byteOffset"], 0, 2, 3)
+        with self.assertRaisesRegex(ValueError, "invalid triangle indices"):
+            ts.check_surface(self.source, self.donor)
+
     def test_mismatches_rejected(self):
         edits = [
             lambda s, d: struct.pack_into("<f", s[1], 12, 100),

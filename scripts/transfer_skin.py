@@ -66,7 +66,7 @@ def accessor(glb, index, kind, components):
     require(all(type(x) is int for x in (base, length, offset, count, step)) and view["buffer"] == 0
             and min(base, offset) >= 0 and base + length <= len(data) and count > 0
             and step >= row.size and offset + (count - 1) * step + row.size <= length, "accessor outside bufferView")
-    packed = data[base + offset:base + offset + count * step] if step == row.size else b"".join(
+    packed = memoryview(data)[base + offset:base + offset + count * step] if step == row.size else b"".join(
         data[i:i + row.size] for i in range(base + offset, base + offset + count * step, step))
     return row, packed
 
@@ -79,20 +79,25 @@ def primitive(doc):
 
 
 def check_surface(source, donor):
-    positions = []
-    triangles = []
-    for glb in (source, donor):
-        p = primitive(glb[0])
-        row, xyz = accessor(glb, p["attributes"]["POSITION"], "VEC3", (5126,))
-        require(all(math.isfinite(x) for pt in row.iter_unpack(xyz) for x in pt), "invalid vertex positions")
-        vertices = len(xyz) // row.size
-        ir, ib = accessor(glb, p["indices"], "SCALAR", (5121, 5123, 5125))
-        faces = [i for (i,) in ir.iter_unpack(ib)]
-        require(len(faces) % 3 == 0 and max(faces) < vertices, "invalid triangle indices")
-        positions.append(xyz)
-        triangles.append(faces)
-    require(positions[0] == positions[1] and triangles[0] == triangles[1],
-            "indexed positions or oriented triangle order differ; no nearest-neighbor transfer")
+    def geometry(glb):
+        prim = primitive(glb[0])
+        xyz = accessor(glb, prim["attributes"]["POSITION"], "VEC3", (5126,))
+        indices = accessor(glb, prim["indices"], "SCALAR", (5121, 5123, 5125))
+        return xyz, indices
+
+    (point, positions), (index, faces) = geometry(source)
+    (_, donor_positions), (donor_index, donor_faces) = geometry(donor)
+    require(positions == donor_positions, "indexed positions differ; no nearest-neighbor transfer")
+    require(all(math.isfinite(x) for pt in point.iter_unpack(positions) for x in pt), "invalid vertex positions")
+    vertices = len(positions) // point.size
+    count = len(faces) // index.size
+    require(count % 3 == 0 and count == len(donor_faces) // donor_index.size, "different triangle index counts")
+    require(all(i < vertices for (i,) in index.iter_unpack(faces)), "invalid triangle indices")
+    if index.size == donor_index.size:
+        same_faces = faces == donor_faces
+    else:
+        same_faces = all(a == b for a, b in zip(index.iter_unpack(faces), donor_index.iter_unpack(donor_faces)))
+    require(same_faces, "oriented triangle order differs; no nearest-neighbor transfer")
     return vertices
 
 
