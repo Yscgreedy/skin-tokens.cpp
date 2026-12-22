@@ -163,6 +163,9 @@ def transfer(source, donor):
     joints = rig["joints"]
     doc["skins"] = [{"joints": [1 + i for i in joints], "skeleton": 1 + rig["skeleton"],
                      "inverseBindMatrices": append(inverse, len(joints), 5126, "MAT4")}]
+    if "name" in rig:
+        require(isinstance(rig["name"], str), "invalid skin name")
+        doc["skins"][0]["name"] = rig["name"]
     for i in joints:
         joint = donor[0]["nodes"][i].copy()
         if "children" in joint:

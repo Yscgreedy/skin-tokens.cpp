@@ -83,6 +83,18 @@ class TransferTest(unittest.TestCase):
             self.assertEqual(ts.accessor((doc, buf), attrs[key], "VEC4", (ct,))[1],
                              ts.accessor(self.donor, ts.primitive(self.donor[0])["attributes"][key], "VEC4", (ct,))[1])
 
+    def test_binding_provenance_survives(self):
+        for label in ("SkinTokens learned binding", "Geometric baseline binding", None):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                donor = copy.deepcopy(self.donor)
+                if label is not None:
+                    donor[0]["skins"][0]["name"] = label
+                out = Path(directory) / "out.glb"
+                out.write_bytes(ts.transfer(copy.deepcopy(self.source), donor))
+                skin = ts.load(out)[0]["skins"][0]
+                self.assertEqual(skin.get("name"), label)
+                self.assertEqual("name" in skin, label is not None)
+
     def test_mismatches_rejected(self):
         edits = [
             lambda s, d: struct.pack_into("<f", s[1], 12, 100),
