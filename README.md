@@ -13,6 +13,35 @@ them, moving a skeleton does not deform the character surface correctly.
 SkinTokens takes a static mesh, predicts a suitable skeleton and its vertex
 weights, and writes a portable rigged GLB. 
 
+## Keep a source GLB's appearance when adding skin weights
+
+The normal CLI export rebuilds the surface. To keep an exact static input's
+UVs, embedded images, PBR material, vertex colors and explicit normals, run
+this optional **bind-only** post-process after generating `rigged.glb` from
+`source.glb`:
+
+```sh
+python scripts/transfer_skin.py source.glb rigged.glb display.glb
+```
+
+Python 3 standard library only; no model files, GPU, or inference required.
+The output keeps the source binary data and adds only the donor joint tree,
+inverse bind matrices and four influences per vertex. It does **not** copy
+donor animation, retarget a mesh, project weights between surfaces or change
+the CLI defaults. Choose a new output path on a filesystem that supports hard
+links (e.g. NTFS, ext4). An existing file is never replaced; the final path
+only appears after the entire GLB has been written.
+
+Supported input: core GLB 2.0, one embedded buffer, one scene, one static
+mesh node without transforms, one indexed triangle primitive without morphs,
+and embedded rather than external images. Use the native SkinTokens donor
+layout (translation-only rest skeleton, untransformed mesh instance). The
+tool checks bit-identical float positions, identical ordered triangle indices,
+valid influences and agreement between the rest skeleton and inverse bind
+matrices. A transformed, reindexed or differently scaled lookalike is rejected
+rather than guessed. Test without downloading a checkpoint:
+`python tests/test_transfer_skin.py`.
+
 ## Build and install on Linux
 
 Install Git, CMake 3.25 or newer, Ninja, a C++23 compiler,
