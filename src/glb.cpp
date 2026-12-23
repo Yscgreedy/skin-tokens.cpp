@@ -54,29 +54,42 @@ result<document> read_document(const std::filesystem::path & path) {
     const auto end = stream.tellg();
     if (end < 0 || static_cast<std::uint64_t>(end) > max_file)
         return std::unexpected(detail::fail(error_code::limit_exceeded, "GLB exceeds 512 MiB safety limit"));
-    std::vector<std::byte> bytes(static_cast<std::size_t>(end));
+    const auto file_size = static_cast<std::size_t>(end);
+    const auto read_exact = [&](void * target, std::size_t length) {
+        return length == 0U || static_cast<bool>(stream.read(static_cast<char *>(target),
+                                                             static_cast<std::streamsize>(length)));
+    };
+    std::array<std::byte, 20> header{};
     stream.seekg(0);
-    if (!bytes.empty() && !stream.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size())))
-        return std::unexpected(detail::fail(error_code::io, "failed to read GLB"));
-    if (bytes.size() < 20U || u32(bytes, 0) != glb_magic || u32(bytes, 4) != 2U || u32(bytes, 8) != bytes.size())
+    if (file_size < header.size())
         return std::unexpected(detail::fail(error_code::invalid_format, "invalid GLB v2 header"));
-    const std::size_t json_size = u32(bytes, 12);
-    if (u32(bytes, 16) != json_chunk || json_size == 0 || json_size > max_json || json_size > bytes.size() - 20U)
+    if (!read_exact(header.data(), header.size()))
+        return std::unexpected(detail::fail(error_code::io, "failed to read GLB"));
+    if (u32(header, 0) != glb_magic || u32(header, 4) != 2U || u32(header, 8) != file_size)
+        return std::unexpected(detail::fail(error_code::invalid_format, "invalid GLB v2 header"));
+    const std::size_t json_size = u32(header, 12);
+    if (u32(header, 16) != json_chunk || json_size == 0 || json_size > max_json || json_size > file_size - header.size())
         return std::unexpected(detail::fail(error_code::invalid_format, "invalid GLB JSON chunk"));
     document output;
     try {
-        const auto * begin = reinterpret_cast<const char *>(bytes.data() + 20U);
-        output.root = json::parse(begin, begin + json_size);
+        std::string text(json_size, '\0');
+        if (!read_exact(text.data(), json_size))
+            return std::unexpected(detail::fail(error_code::io, "failed to read GLB"));
+        output.root = json::parse(text);
     } catch (const std::exception & exception) {
         return std::unexpected(detail::fail(error_code::invalid_format, std::string{"invalid glTF JSON: "} + exception.what()));
     }
-    const std::size_t next = 20U + json_size;
-    if (next + 8U <= bytes.size()) {
-        const std::size_t binary_size = u32(bytes, next);
-        if (u32(bytes, next + 4U) != bin_chunk || binary_size > bytes.size() - next - 8U)
+    std::array<std::byte, 8> chunk{};
+    const auto remaining = file_size - header.size() - json_size;
+    if (remaining >= chunk.size()) {
+        if (!read_exact(chunk.data(), chunk.size()))
+            return std::unexpected(detail::fail(error_code::io, "failed to read GLB"));
+        const std::size_t binary_size = u32(chunk, 0);
+        if (u32(chunk, 4) != bin_chunk || binary_size > remaining - chunk.size())
             return std::unexpected(detail::fail(error_code::invalid_format, "invalid GLB binary chunk"));
-        output.binary.assign(bytes.begin() + static_cast<std::ptrdiff_t>(next + 8U),
-                             bytes.begin() + static_cast<std::ptrdiff_t>(next + 8U + binary_size));
+        output.binary.resize(binary_size);
+        if (!read_exact(output.binary.data(), binary_size))
+            return std::unexpected(detail::fail(error_code::io, "failed to read GLB"));
     }
     return output;
 }
@@ -433,22 +446,18 @@ result<void> validate_export(const mesh & geometry, const skin & binding, const 
     return {};
 }
 
-} // namespace
-
-result<mesh> load_glb_file(const std::filesystem::path & path) {
-    auto doc = read_document(path);
-    if (!doc) return std::unexpected(doc.error());
-    auto meshes = doc->root.find("meshes");
-    if (meshes == doc->root.end() || !meshes->is_array())
+result<mesh> load_mesh_document(const document & doc) {
+    auto meshes = doc.root.find("meshes");
+    if (meshes == doc.root.end() || !meshes->is_array())
         return std::unexpected(detail::fail(error_code::invalid_format, "GLB contains no meshes"));
 
     struct instance { std::size_t mesh_index; matrix4 transform; };
     std::vector<instance> instances;
-    auto nodes = doc->root.find("nodes");
-    auto scenes = doc->root.find("scenes");
-    if (nodes != doc->root.end() && nodes->is_array() && scenes != doc->root.end() && scenes->is_array() && !scenes->empty()) {
+    auto nodes = doc.root.find("nodes");
+    auto scenes = doc.root.find("scenes");
+    if (nodes != doc.root.end() && nodes->is_array() && scenes != doc.root.end() && scenes->is_array() && !scenes->empty()) {
         std::size_t scene_index = 0U;
-        if (auto selected = doc->root.find("scene"); selected != doc->root.end()) {
+        if (auto selected = doc.root.find("scene"); selected != doc.root.end()) {
             if (!selected->is_number_unsigned())
                 return std::unexpected(detail::fail(error_code::invalid_format, "glTF scene index is invalid"));
             scene_index = selected->get<std::size_t>();
@@ -516,8 +525,8 @@ result<mesh> load_glb_file(const std::filesystem::path & path) {
             if (primitive.value("mode", 4U) != 4U || !primitive.contains("attributes") || !primitive.contains("indices")) continue;
             const auto & attributes = primitive["attributes"];
             if (!attributes.contains("POSITION") || !attributes["POSITION"].is_number_unsigned()) continue;
-            auto positions = get_accessor(*doc, attributes["POSITION"].get<std::size_t>());
-            auto indices = get_accessor(*doc, primitive["indices"].get<std::size_t>());
+            auto positions = get_accessor(doc, attributes["POSITION"].get<std::size_t>());
+            auto indices = get_accessor(doc, primitive["indices"].get<std::size_t>());
             if (!positions) return std::unexpected(positions.error());
             if (!indices) return std::unexpected(indices.error());
             if (indices->count % 3U != 0U || output.vertices.size() + positions->count > max_vertices)
@@ -526,7 +535,7 @@ result<mesh> load_glb_file(const std::filesystem::path & path) {
             if (auto color_index = attributes.find("COLOR_0"); color_index != attributes.end()) {
                 if (!color_index->is_number_unsigned())
                     return std::unexpected(detail::fail(error_code::invalid_format, "COLOR_0 accessor index is invalid"));
-                auto value = get_accessor(*doc, color_index->get<std::size_t>());
+                auto value = get_accessor(doc, color_index->get<std::size_t>());
                 if (!value) return std::unexpected(value.error());
                 if (value->count != positions->count)
                     return std::unexpected(detail::fail(error_code::invalid_format, "COLOR_0 count differs from POSITION"));
@@ -538,7 +547,7 @@ result<mesh> load_glb_file(const std::filesystem::path & path) {
             if (auto material_index = primitive.find("material"); material_index != primitive.end()) {
                 if (!material_index->is_number_unsigned())
                     return std::unexpected(detail::fail(error_code::invalid_format, "glTF material index is invalid"));
-                auto material = item(doc->root, "materials", material_index->get<std::size_t>());
+                auto material = item(doc.root, "materials", material_index->get<std::size_t>());
                 if (!material) return std::unexpected(material.error());
                 output.double_sided = output.double_sided || (**material).value("doubleSided", false);
                 if (auto pbr = (**material).find("pbrMetallicRoughness"); pbr != (**material).end() && pbr->is_object()) {
@@ -606,6 +615,14 @@ result<mesh> load_glb_file(const std::filesystem::path & path) {
         else normal = {0.0F, 1.0F, 0.0F};
     }
     return output;
+}
+
+} // namespace
+
+result<mesh> load_glb_file(const std::filesystem::path & path) {
+    auto doc = read_document(path);
+    if (!doc) return std::unexpected(doc.error());
+    return load_mesh_document(*doc);
 }
 
 result<mesh> load_trellis_mesh_file(const std::filesystem::path & path) {
@@ -942,7 +959,7 @@ result<motion> load_kimodo_glb_file(const std::filesystem::path & path) {
 result<skinned_asset> load_skinned_glb_file(const std::filesystem::path & path) {
     auto doc = read_document(path);
     if (!doc) return std::unexpected(doc.error());
-    auto geometry = load_glb_file(path);
+    auto geometry = load_mesh_document(*doc);
     if (!geometry) return std::unexpected(geometry.error());
     auto animation = load_skeleton_document(*doc, false);
     if (!animation) return std::unexpected(animation.error());
@@ -1224,6 +1241,7 @@ result<void> save_skinned_animation_glb_file(
     stream.write(json_text.data(), static_cast<std::streamsize>(json_text.size()));
     write_u32(static_cast<std::uint32_t>(builder.binary.size())); write_u32(bin_chunk);
     stream.write(reinterpret_cast<const char *>(builder.binary.data()), static_cast<std::streamsize>(builder.binary.size()));
+    stream.close();
     if (!stream) return std::unexpected(detail::fail(error_code::io, "failed while writing GLB"));
     return {};
 }

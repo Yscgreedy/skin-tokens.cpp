@@ -99,6 +99,12 @@ set_target_properties(ggml PROPERTIES
 find_package(Threads REQUIRED)
 find_package(nlohmann_json 3.11 REQUIRED)
 
+# On Windows, an executable's directory is searched for runtime DLLs.
+# Keep our DLL, CLI and test executables beside GGML's build-tree runtimes.
+if(WIN32)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()
+
 add_library(skintokens SHARED
   src/backend.cpp
   src/binding.cpp

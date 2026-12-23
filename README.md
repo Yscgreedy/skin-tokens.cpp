@@ -13,6 +13,41 @@ them, moving a skeleton does not deform the character surface correctly.
 SkinTokens takes a static mesh, predicts a suitable skeleton and its vertex
 weights, and writes a portable rigged GLB. 
 
+## Keep a source GLB's appearance when adding skin weights
+
+The normal CLI export rebuilds the surface. To keep an exact static input's
+UVs, embedded images, PBR material, vertex colors and explicit normals, run
+this optional **bind-only** post-process after generating `rigged.glb` from
+`source.glb`:
+
+```sh
+python scripts/transfer_skin.py source.glb rigged.glb display.glb
+```
+
+Python 3 standard library only; no model files, GPU, or inference required.
+The output keeps the source binary data and adds only the donor joint tree,
+inverse bind matrices and four influences per vertex. It does **not** copy
+donor animation unless requested; it never retargets a mesh, projects weights
+between surfaces or changes the CLI defaults. Choose a new output path on a filesystem that supports hard
+links (e.g. NTFS, ext4). An existing file is never replaced; the final path
+only appears after the entire GLB has been written.
+
+To retain the generated motion as well, add `--with-donor-animation`.
+This copies one native SkinTokens linear clip: root translation and one
+rotation track per joint on a shared frame grid. It preserves sample times
+and values and remaps targets onto the transferred skeleton. It is not a
+general animation importer; multiple clips or other track types are rejected.
+
+Supported input: core GLB 2.0, one embedded buffer, one scene, one static
+mesh node without transforms, one indexed triangle primitive without morphs,
+and embedded rather than external images. Use the native SkinTokens donor
+layout (translation-only rest skeleton, untransformed mesh instance). The
+tool checks bit-identical float positions, identical ordered triangle indices,
+valid influences and agreement between the rest skeleton and inverse bind
+matrices. A transformed, reindexed or differently scaled lookalike is rejected
+rather than guessed. Test without downloading a checkpoint:
+`python tests/test_transfer_skin.py`.
+
 ## Build and install on Linux
 
 Install Git, CMake 3.25 or newer, Ninja, a C++23 compiler,
@@ -126,6 +161,25 @@ the template-skeleton embedding objective in Baran and Popovic's
 small pose stage rather than a copy of Pinocchio's complete LGPL rigging and
 weight-generation library. A fuller distance-field embedding implementation can
 replace this isolated stage later.
+
+## Model-free geometric comparison
+
+For a **non-learned** baseline on a mesh and an already aligned animated rig:
+```sh
+skintokens-cli bind-geometric source.glb motion.glb geometric.glb
+```
+
+This runs on CPU with the normal CLI runtime libraries; no GGUF download
+or model/backend initialization is required. It reuses the
+distance-to-bone diagnostic from `bind ... --geometric`, without fitting
+the skeleton or running the tokenizer. Provide matching units, axes and rest
+pose, as for `--fit none`: this command cannot tell whether a geometrically
+plausible rig belongs to your character. The diagnostic is **not** a
+replacement for learned skin weights. It uses the native GLB export (not a
+round trip for source textures or UVs). Use a new output path on a filesystem
+that supports hard links; inputs and existing outputs are not replaced. An
+interrupted process may leave its own hidden staging folder, but a new run
+uses a fresh folder.
 
 ## Status
 
